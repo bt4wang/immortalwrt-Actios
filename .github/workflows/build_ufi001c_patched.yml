@@ -51,12 +51,12 @@ jobs:
       run: |
         set -e
         rm -rf scripts config diy-part*.sh
-        git clone --depth 1 https://github.com/xuxin1955/Actions.git /mnt/xuxin
-        cp -rf /mnt/xuxin/scripts ./scripts
-        cp -rf /mnt/xuxin/config ./config
-        cp -f /mnt/xuxin/diy-part*.sh ./
-        git clone --depth 1 https://github.com/akbar-npj/msm8916-openwrt.git /mnt/akbar
-        A=/mnt/akbar/openwrt-overlay/package/kernel/mac80211/patches/ath
+        git clone --depth 1 https://github.com/xuxin1955/Actions.git "$RUNNER_TEMP/xuxin"
+        cp -rf "$RUNNER_TEMP/xuxin/scripts" ./scripts
+        cp -rf "$RUNNER_TEMP/xuxin/config" ./config
+        cp -f $RUNNER_TEMP/xuxin/diy-part*.sh ./
+        git clone --depth 1 https://github.com/akbar-npj/msm8916-openwrt.git "$RUNNER_TEMP/akbar"
+        A="$RUNNER_TEMP/akbar/openwrt-overlay/package/kernel/mac80211/patches/ath"
         D=scripts/msm89xx/package/kernel/mac80211/patches/ath
         for p in 450 451 453 458 459 464 473 474 475 476; do
           f=$(ls $A/${p}-*.patch 2>/dev/null | head -1 || true)
