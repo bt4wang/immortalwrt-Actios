@@ -1,0 +1,539 @@
+name: Build_ufi001c_patched
+
+on:
+  repository_dispatch:
+  workflow_dispatch:
+    inputs:
+      ssh:
+        description: ' ← 选择是否开启 SSH 调试专业人员使用'
+        required: false
+        default: false
+        type: boolean
+      log_switch:
+        description: " ← 单线程编译 默认4线程"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: build-msm8916
+  cancel-in-progress: false
+
+env:
+  ALL_DEVICES: "ufi001c"
+  BASE_CONFIG: config/jz02v10.config
+  REPO_URL: https://github.com/immortalwrt/immortalwrt
+  REPO_BRANCH: master
+  FEEDS_CONF: feeds.conf.default
+  DIY_P1_SH: diy-part1.sh
+  DIY_P2_SH: diy-part2.sh
+  UPLOAD_BIN_DIR: false
+  UPLOAD_FIRMWARE: true
+  UPLOAD_RELEASE: true
+  TZ: Asia/Shanghai
+  LK2ND_REPO: https://github.com/msm8916-mainline/lk2nd.git
+  QTESTSIGN_REPO: https://github.com/msm8916-mainline/qtestsign.git
+
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+
+    permissions:
+       contents: write
+       actions: write
+
+    steps:
+
+    - name: Checkout
+      uses: actions/checkout@main
+
+    - name: Prepare xuxin scripts and extra akbar patches
+      run: |
+        set -e
+        rm -rf scripts config diy-part*.sh
+        git clone --depth 1 https://github.com/xuxin1955/Actions.git /mnt/xuxin
+        cp -rf /mnt/xuxin/scripts ./scripts
+        cp -rf /mnt/xuxin/config ./config
+        cp -f /mnt/xuxin/diy-part*.sh ./
+        git clone --depth 1 https://github.com/akbar-npj/msm8916-openwrt.git /mnt/akbar
+        A=/mnt/akbar/openwrt-overlay/package/kernel/mac80211/patches/ath
+        D=scripts/msm89xx/package/kernel/mac80211/patches/ath
+        for p in 450 451 453 458 459 464 473 474 475 476; do
+          f=$(ls $A/${p}-*.patch 2>/dev/null | head -1 || true)
+          if [ -n "$f" ]; then cp -f "$f" "$D/"; fi
+        done
+        ls -l "$D"
+
+    - name: Show hardware info
+      run: |
+        chmod 755 ./scripts/show_hardware_info.sh
+        ./scripts/show_hardware_info.sh
+
+    - name: Free Disk Space (Ubuntu)
+      uses: insightsengineering/disk-space-reclaimer@v1.1.2
+      with:
+        android: false
+        dotnet: false
+        haskell: false
+        large-packages: false
+        swap-storage: false
+        docker-images: false
+        tools-cache: false
+
+    - name: apt update
+      id: init
+      timeout-minutes: 12
+      env:
+        DEBIAN_FRONTEND: noninteractive
+      run: |
+        sudo -E apt-get -y update
+        DEPS=$(curl -fsSL --retry 2 --max-time 30 https://raw.githubusercontent.com/xuxin1955/depend_ubuntu2204_openwrt/refs/heads/main/depend_ubuntu2204_openwrt)
+        sudo -E apt-get -y install --no-install-recommends $DEPS
+        echo "status=success" >> "$GITHUB_OUTPUT"
+        
+    - name: mkbootimg build
+      run: |
+        DEB="$GITHUB_WORKSPACE/scripts/mkbootimg_34.0.5-12build1_all.deb"
+        if [ -f "$DEB" ]; then
+          sudo dpkg -i "$DEB"
+          sudo apt-get install -f -y
+          mkbootimg --help || true
+        else
+          echo "::warning::$DEB 不存在，跳过 mkbootimg"
+        fi
+        sudo timedatectl set-timezone "${TZ}"
+        echo "status=success" >> ${GITHUB_OUTPUT}
+        
+        sudo chmod 777 /mnt
+        df -hT
+
+    - name: Ensure Python build tools
+      run: |
+        python3 -m pip install --upgrade pip setuptools wheel
+        python3 -m pip install Unidecode
+
+
+    - name: Clone
+      working-directory: /mnt
+      run: |
+        df -hT $PWD
+        git clone $REPO_URL -b $REPO_BRANCH openwrt
+        ln -sf /mnt/openwrt $GITHUB_WORKSPACE/openwrt
+        
+
+    - name: DIY_P1_SH
+      run: |
+        [ -e $FEEDS_CONF ] && mv $FEEDS_CONF openwrt/feeds.conf.default
+        chmod +x $DIY_P1_SH
+        cd openwrt
+        $GITHUB_WORKSPACE/$DIY_P1_SH
+
+    - name: Update feeds
+      run: |
+        cd openwrt
+        ./scripts/feeds update -a
+
+    - name: Install feeds
+      run: |
+        cd openwrt
+        ./scripts/feeds install -a -f
+
+
+    - name: DIY_P2_SH
+      run: |
+        cp $BASE_CONFIG openwrt/.config
+        chmod +x $DIY_P2_SH
+        cd openwrt
+        $GITHUB_WORKSPACE/$DIY_P2_SH
+
+    - name: 转 multi-profile
+      run: |
+        cd openwrt
+
+        sed -i '/^CONFIG_TARGET_PROFILE=/d' .config
+        sed -i '/^CONFIG_TARGET_msm89xx_msm8916_DEVICE_openstick-.*=y$/d' .config
+        sed -i '/^CONFIG_TARGET_DEVICE_msm89xx_msm8916_DEVICE_openstick-.*=y$/d' .config
+        sed -i '/^CONFIG_DEFAULT_qcom-msm8916-.*openstick-.*=y$/d' .config
+        sed -i '/^CONFIG_PACKAGE_qcom-msm8916-.*openstick-.*=y$/d' .config
+
+        if grep -q '^# CONFIG_TARGET_MULTI_PROFILE is not set' .config; then
+          sed -i 's|^# CONFIG_TARGET_MULTI_PROFILE is not set|CONFIG_TARGET_MULTI_PROFILE=y|' .config
+        fi
+        grep -q '^CONFIG_TARGET_MULTI_PROFILE=y' .config || echo 'CONFIG_TARGET_MULTI_PROFILE=y' >> .config
+        grep -q '^CONFIG_TARGET_PER_DEVICE_ROOTFS=y' .config || echo 'CONFIG_TARGET_PER_DEVICE_ROOTFS=y' >> .config
+
+        for d in $ALL_DEVICES; do
+          echo "CONFIG_TARGET_DEVICE_msm89xx_msm8916_DEVICE_openstick-$d=y" >> .config
+        done
+
+        echo "===== 追加后设备数 ====="
+        grep -c '^CONFIG_TARGET_DEVICE_msm89xx_msm8916_DEVICE_openstick-.*=y$' .config
+
+    - name: SSH 调试有效时间6h! 连接后输入q 输入exit即可退出，自动继续后续编译流程
+      uses: WarpBuilds/action-debugger@master
+      if: ${{ inputs.ssh || contains(github.event.action, 'ssh') }}
+
+    - name: make defconfig
+      run: |
+        cd openwrt
+        make defconfig V=s
+
+    - name: 查看 openwrt 目录
+      run: |
+        ls -la openwrt/
+        ls -la openwrt/.config
+
+    - name: 自动上传最新源码生成.config编译配置
+      uses: actions/upload-artifact@main
+      with:
+       name: build-config-multi-profile
+       path: |
+         ${{ github.workspace }}/openwrt/.config
+         ${{ github.workspace }}/openwrt/feeds.conf.default
+       include-hidden-files: true
+
+    - name: Cache dl
+      id: cache-dl
+      uses: actions/cache@v5
+      with:
+        path: openwrt/dl
+        key: dl-${{ runner.os }}-immortalwrt-${{ hashFiles('openwrt/feeds.conf.default') }}
+        restore-keys: |
+          dl-${{ runner.os }}-immortalwrt-
+
+    - name: Download package
+      run: |
+        cd openwrt
+        [ "${{ steps.cache-dl.outputs.cache-hit }}" = "true" ] && echo "cache hit" || echo "cache miss"
+        output=$(make download -j$(nproc) -k V=s 2>&1)
+        if echo "$output" | grep -qiE "Hash verification failed|checksum mismatch|ERROR"; then
+          echo "===== download errors ====="
+          echo "$output" | grep -iE "Hash verification failed|checksum mismatch|ERROR"
+        fi
+      shell: bash
+
+    - name: 预检内核补丁兼容性
+      run: |
+        chmod +x "$GITHUB_WORKSPACE/scripts/msm89xx/check-kernel-patches-8916.sh"
+        bash "$GITHUB_WORKSPACE/scripts/msm89xx/check-kernel-patches-8916.sh" "$GITHUB_WORKSPACE/openwrt"
+      shell: bash
+
+    - name: make -j$(nproc)
+      id: compile
+      run: |
+        cd openwrt
+
+        echo -e "$(nproc) thread compile"
+
+        set +e
+        make -j$(nproc)
+        BUILD_EXIT=$?
+        set -e
+
+        if [ $BUILD_EXIT -ne 0 ]; then
+          echo "⚠️ 并行编译失败，切换到详细模式..."
+          set +e
+          make -j8 V=s
+          VERBOSE_EXIT=$?
+          set -e
+          [ $VERBOSE_EXIT -ne 0 ] && exit $VERBOSE_EXIT
+          echo "✅ 详细模式编译成功"
+        else
+          echo "✅ 并行编译成功"
+        fi
+
+        echo "status=success" >> $GITHUB_OUTPUT
+        echo "DEVICE_NAME=_multi13" >> $GITHUB_ENV
+        echo "FILE_DATE=_$(date +"%Y%m%d%H%M")" >> $GITHUB_ENV
+
+        echo "===== 产物清单 ====="
+        ls -1 bin/targets/msm89xx/msm8916/ 2>/dev/null || true
+        echo "sysupgrade 数量: $(ls -1 bin/targets/msm89xx/msm8916/*squashfs-sysupgrade.bin 2>/dev/null | wc -l)"
+      shell: bash
+
+    - name: df -hT
+      if: (!cancelled())
+      run: df -hT
+
+    - name: Upload bin directory
+      uses: actions/upload-artifact@main
+      if: steps.compile.outputs.status == 'success' && env.UPLOAD_BIN_DIR == 'true'
+      with:
+        name: OpenWrt_bin${{ env.DEVICE_NAME }}${{ env.FILE_DATE }}
+        path: openwrt/bin
+
+    - name: Organize files
+      id: organize
+      if: env.UPLOAD_FIRMWARE == 'true' && !cancelled()
+      run: |
+        cd openwrt/bin/targets/*/*
+        rm -rf packages
+        echo "FIRMWARE=$PWD" >> $GITHUB_ENV
+        echo "status=success" >> $GITHUB_OUTPUT
+
+    - name: Prefix common
+      if: steps.organize.outputs.status == 'success'
+      run: |
+        cd ${{ env.FIRMWARE }}
+        rm -f config.buildinfo \
+              feeds.buildinfo \
+              profiles.json \
+              sha256sums \
+              version.buildinfo
+      shell: bash
+
+    - name: Build bootloader (lk2nd + qtestsign)
+      id: bootloader
+      working-directory: /mnt
+      continue-on-error: true
+      run: |
+        set -e
+        rm -rf bootloader && mkdir bootloader && cd bootloader
+        git clone --depth 1 "$LK2ND_REPO" lk2nd
+        git clone --depth 1 "$QTESTSIGN_REPO" qtestsign
+        cd lk2nd
+        echo 'DEFINES += USE_TARGET_HS200_CAPS=1' >> project/lk1st-msm8916.mk
+        make -j"$(nproc)" TOOLCHAIN_PREFIX=arm-none-eabi- \
+          LK2ND_BUNDLE_DTB=msm8916-512mb-mtp.dtb lk1st-msm8916
+        make -j"$(nproc)" TOOLCHAIN_PREFIX=arm-none-eabi- lk2nd-msm8916
+        cd ..
+        mkdir -p out
+        python3 qtestsign/qtestsign.py aboot \
+          lk2nd/build-lk1st-msm8916/emmc_appsboot.mbn -o out/aboot.bin
+        cp lk2nd/build-lk2nd-msm8916/lk2nd.img out/lk2nd.img
+        file out/aboot.bin | grep -q 'ELF 32-bit'
+        file out/lk2nd.img | grep -q 'Android bootimg'
+        echo "===== bootloader built ====="
+        ls -lh out/
+        touch out/.build_ok
+      shell: bash
+
+    - name: Pack bootloader into flash.zip
+      if: steps.organize.outputs.status == 'success' && !cancelled()
+      run: |
+        set -e
+        SRC="$GITHUB_WORKSPACE/scripts/flash.zip"
+        DST="${{ env.FIRMWARE }}/flash.zip"
+        BOOT="/mnt/bootloader/out"
+        if [ ! -f "$SRC" ]; then
+          echo "::warning::仓库内 scripts/flash.zip 不存在，跳过 bootloader 打包"
+          exit 0
+        fi
+        TMP=$(mktemp -d)
+        unzip -q "$SRC" -d "$TMP"
+        if [ -f "$BOOT/.build_ok" ] && [ -s "$BOOT/aboot.bin" ] && [ -s "$BOOT/lk2nd.img" ]; then
+          cp -f "$BOOT/aboot.bin" "$TMP/aboot.bin"
+          cp -f "$BOOT/lk2nd.img" "$TMP/lk2nd.img"
+          echo "flash.zip 使用本次新编译的 aboot.bin / lk2nd.img"
+        else
+          echo "::warning::bootloader 未成功编译或未通过校验，flash.zip 沿用仓库内置版本"
+        fi
+        (cd "$TMP" && zip -q -r "$DST" .)
+        rm -rf "$TMP"
+        ls -lh "$DST"
+        unzip -l "$DST" | grep -E 'aboot.bin|lk2nd.img'
+      shell: bash
+
+    - name: Upload firmware directory
+      uses: actions/upload-artifact@main
+      if: steps.organize.outputs.status == 'success' && !cancelled()
+      with:
+        name: OpenWrt_firmware${{ env.DEVICE_NAME }}${{ env.FILE_DATE }}
+        path: ${{ env.FIRMWARE }}
+
+    - name: Generate release tag
+      id: tag
+      if: steps.organize.outputs.status == 'success' && env.UPLOAD_RELEASE == 'true' && !cancelled()
+      env:
+        MIRROR: https://gh-proxy.com/
+      run: |
+        MIRROR="${MIRROR:-https://gh-proxy.com/}"
+        TAG="MSM8916-$(date +%Y.%m.%d)-V${GITHUB_RUN_NUMBER}"
+        NAME="MSM8916-$(date +%Y.%m.%d-%H%M)"
+        { echo "release_tag=$TAG"; echo "release_name=$NAME"; } >> $GITHUB_OUTPUT
+
+        [ -f "${{ env.FIRMWARE }}/flash.zip" ] || cp -f "$GITHUB_WORKSPACE/scripts/flash.zip" "${{ env.FIRMWARE }}/flash.zip" 2>/dev/null || true
+
+        KVER=$(grep -h "kmod-usb-core" ${{ env.FIRMWARE }}/*.manifest 2>/dev/null | awk -F' - ' '{print $2}' | grep -oP '[0-9]+\.[0-9]+(\.[0-9]+)?([-~]?rc[0-9]+)?' | head -1 || true)
+
+        {
+          echo "## 高通8916系列 immortalwrt"
+          echo ""
+          echo "- 编译时间: $(date +"%Y-%m-%d %H:%M")"
+          echo "- 内核版本: ${KVER:-未知}"
+          echo "- 管理地址: 192.168.10.1"
+          echo "- 默认账号: root / 空"
+          echo "- 源码: ${{ env.REPO_URL }}"
+          echo "- 分支: ${{ env.REPO_BRANCH }}"
+          echo "- 刷机工具: flash.zip"
+          echo ""
+          echo "<details>"
+          echo "<summary>支持机型</summary>"
+          echo ""
+          for m in ${{ env.ALL_DEVICES }}; do echo "- ${m}"; done
+          echo ""
+          echo "</details>"
+          echo ""
+          echo "<details>"
+          echo "<summary>主要插件</summary>"
+          echo ""
+          echo "**插件**"
+          echo ""
+          grep -h "luci-app-" ${{ env.FIRMWARE }}/*.manifest 2>/dev/null | grep -oP 'luci-app-[a-zA-Z0-9_-]+' | sort -u | sed 's/^/- /' || true
+          echo ""
+          echo "**USB 网络驱动**"
+          echo ""
+          grep -hoE 'kmod-usb-net-[a-zA-Z0-9_-]+' ${{ env.FIRMWARE }}/*.manifest 2>/dev/null | sort -u | sed 's/^/- /' || true
+          echo ""
+          echo "**USB 无线网卡**"
+          echo ""
+          grep -hoP 'kmod-(rtl8xxxu|rtw88-[a-z0-9]*u|rtw89-[a-z0-9]*u|aic8800-(usb|btusb)|rtl(8811au|8812au|8812bu|8821au|8821cu|8822bu|8188eu|8188fu|8192cu|8192eu|8723bu)|ath9k-htc|mt(7601u|7610u|7612u|76x[02]u|7663u|792[12]u)|r8188eu|zd1211rw|carl9170|p54usb)(?![a-zA-Z0-9_-])' ${{ env.FIRMWARE }}/*.manifest 2>/dev/null | sort -u | sed 's/^/- /' || true
+          echo ""
+          echo "</details>"
+          echo ""
+          echo "<details>"
+          echo "<summary>固件下载 · 点击大小直接下载（国内加速）</summary>"
+          echo ""
+          echo "> 蓝色数字是文件大小，点它直接开始下载。"
+          echo ">"
+          echo "> 点击后可能需要等待几秒才开始下载，请耐心等待，不要重复点击。"
+          echo ""
+          MATCH=0
+          ROWS=""
+          for m in ${{ env.ALL_DEVICES }}; do
+            line="| **${m}** "
+            for t in sysupgrade.bin system.img boot.img; do
+              f=$(ls ${{ env.FIRMWARE }}/*openstick-${m}-squashfs-"${t}" 2>/dev/null | head -1 || true)
+              [ -n "${f}" ] || f=$(ls ${{ env.FIRMWARE }}/*openstick-${m}-*"${t}" 2>/dev/null | head -1 || true)
+              if [ -n "${f}" ]; then
+                MATCH=$((MATCH+1))
+                n=$(basename "${f}")
+                sz=$(LC_ALL=C du -h "${f}" | cut -f1)
+                u="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${n}"
+                line="${line}| [${sz}](${MIRROR}${u}) "
+              else
+                line="${line}| - "
+              fi
+            done
+            ROWS="${ROWS}${line}|"$'\n'
+          done
+
+          if [ "${MATCH}" -eq 0 ]; then
+            echo "> 固件文件名与机型未匹配，请直接在下方 Assets 列表下载。"
+          else
+            echo "| 机型 | sysupgrade.bin | system.img | boot.img |"
+            echo "|---|---|---|---|"
+            printf '%s' "${ROWS}"
+          fi
+          if [ -f "${{ env.FIRMWARE }}/flash.zip" ]; then
+            FN="flash.zip"
+            SZ=$(LC_ALL=C du -h "${{ env.FIRMWARE }}/${FN}" | cut -f1)
+            U="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${FN}"
+            echo ""
+            echo "> 刷机工具：[\`${FN}\`](${MIRROR}${U})（${SZ}）"
+          fi
+          echo ""
+          echo "原始地址见下方 Assets 列表。"
+          echo ""
+          echo "</details>"
+        } > release.txt
+        echo "status=success" >> $GITHUB_OUTPUT
+
+    - name: Drop stale release with same tag
+      if: steps.tag.outputs.status == 'success'
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        TAG="${{ steps.tag.outputs.release_tag }}"
+        if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+          echo "已删除同名旧 Release: $TAG"
+        else
+          echo "无同名旧 Release，跳过"
+        fi
+
+    - name: Generate file list
+      if: steps.tag.outputs.status == 'success'
+      run: |
+        find ${{ env.FIRMWARE }} -type f > file_list.txt
+        echo "Collected files:"
+        cat file_list.txt
+        test -s file_list.txt || { echo "::error::No firmware files found"; exit 1; }
+
+    - name: Keep firmware files only
+      if: steps.tag.outputs.status == 'success'
+      run: |
+        cd ${{ env.FIRMWARE }}
+        rm -f config.buildinfo feeds.buildinfo profiles.json \
+              sha256sums version.buildinfo *.manifest
+        echo "===== final files ====="
+        ls -l
+
+    - name: Upload firmware to release
+      if: steps.tag.outputs.status == 'success'
+      uses: ncipollo/release-action@main
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        tag: ${{ steps.tag.outputs.release_tag }}
+        name: ${{ steps.tag.outputs.release_name }}
+        commit: ${{ github.sha }}
+        bodyFile: release.txt
+        artifacts: ${{ env.FIRMWARE }}/*
+        allowUpdates: true
+        draft: false
+        prerelease: false
+    - name: Cleanup old releases (keep current only)
+      if: success()
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        SELF_TAG: ${{ steps.tag.outputs.release_tag }}
+      run: |
+        R="$GITHUB_REPOSITORY"
+        OK=$(gh api "repos/$R/releases/tags/$SELF_TAG" \
+          --jq '[.assets[]|select(.size>0)]|length' 2>/dev/null || echo 0)
+        if [ -z "$SELF_TAG" ] || [ "${OK:-0}" = "0" ]; then
+          echo "::warning::本次未产出有效固件(tag=${SELF_TAG:-none})，跳过清理，历史 Release 一律保留"
+          exit 0
+        fi
+        echo "本次 Release 有效: $SELF_TAG，仅清理本项目 MSM8916-* 旧 Release"
+
+        gh api "repos/$R/releases?per_page=100" --paginate --jq '.[].tag_name' \
+        | grep -E '^MSM8916-' \
+        | grep -v -x -F "$SELF_TAG" \
+        | while read -r tag; do
+            [ -n "$tag" ] || continue
+            if gh release delete "$tag" --repo "$R" --yes --cleanup-tag; then
+              echo "Deleted release + tag: $tag"
+            else
+              echo "::warning::release $tag delete failed"
+            fi
+          done
+
+        comm -23 \
+          <(gh api "repos/$R/git/refs/tags" --paginate \
+              --jq '.[].ref|sub("^refs/tags/";"")' | grep -E '^MSM8916-' | sort -u) \
+          <(gh api "repos/$R/releases?per_page=100" --paginate --jq '.[].tag_name' | sort -u) |
+        while read -r tag; do
+          [ -n "$tag" ] || continue
+          gh api -X DELETE "repos/$R/git/refs/tags/$tag" >/dev/null 2>&1 \
+            && echo "Deleted orphan tag: $tag"
+        done
+
+
+    - name: Cleanup old workflow runs
+      if: success()
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        WF="${GITHUB_WORKFLOW_REF%%@*}"; WF="${WF##*/}"
+        gh run list -w "$WF" --status=completed --limit=1000 \
+          --json databaseId --jq ".[].databaseId | select(. != $GITHUB_RUN_ID)" |
+        while read -r id; do
+          gh run delete "$id" >/dev/null 2>&1 \
+            && echo "Deleted run $id" \
+            || echo "::warning::run $id delete failed"
+        done
