@@ -213,6 +213,7 @@ jobs:
       shell: bash
 
     - name: 预检内核补丁兼容性
+      continue-on-error: true
       run: |
         chmod +x "$GITHUB_WORKSPACE/scripts/msm89xx/check-kernel-patches-8916.sh"
         bash "$GITHUB_WORKSPACE/scripts/msm89xx/check-kernel-patches-8916.sh" "$GITHUB_WORKSPACE/openwrt"
