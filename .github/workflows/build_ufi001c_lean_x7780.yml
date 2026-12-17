@@ -9,6 +9,8 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
     permissions:
       contents: read
     steps:
@@ -30,6 +32,7 @@ jobs:
       run: |
         sudo -E apt-get -y update
         sudo -E apt-get -y install $(curl -fsSL https://raw.githubusercontent.com/xuxin1955/depend_ubuntu2204_openwrt/refs/heads/main/depend_ubuntu2204_openwrt)
+        sudo -E apt-get -y install ccache
         wget -q https://github.com/xuxin1955/depend_ubuntu2204_openwrt/releases/download/ubuntu_26.04_LTS_mkbootimg/mkbootimg_34.0.5-12build1_all.deb
         sudo dpkg -i mkbootimg_34.0.5-12build1_all.deb || sudo apt-get install -f -y
         sudo timedatectl set-timezone "$TZ"
@@ -40,12 +43,30 @@ jobs:
       run: |
         git clone --depth 1 -b master https://github.com/lkiuyu/immortalwrt /mnt/openwrt
         ln -sf /mnt/openwrt $GITHUB_WORKSPACE/openwrt
+        mkdir -p /mnt/openwrt/dl
+
+    - name: Restore ccache
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ github.workspace }}/.ccache
+        key: ccache-v1-${{ github.run_number }}
+        restore-keys: |
+          ccache-v1-
+
+    - name: Restore downloads cache
+      uses: actions/cache/restore@v4
+      with:
+        path: /mnt/openwrt/dl
+        key: dl-v1-${{ github.run_number }}
+        restore-keys: |
+          dl-v1-
 
     - name: Prepare files, config, and wcn36xx patches
       run: |
         cd /mnt/openwrt
         [ -d $GITHUB_WORKSPACE/files ] && cp -r $GITHUB_WORKSPACE/files ./files
         cp $GITHUB_WORKSPACE/config/ufi001c_lean.config .config
+        echo 'CONFIG_CCACHE=y' >> .config
         git clone --depth 1 https://github.com/akbar-npj/msm8916-openwrt.git $RUNNER_TEMP/akbar
         mkdir -p package/kernel/mac80211/patches/ath
         for p in 451 453 458 459 464 473 474 475 476; do
@@ -67,6 +88,17 @@ jobs:
         new='  DEPENDS:=@TARGET_msm89xx +kmod-wwan +kmod-qcom-rproc\n  KCONFIG:=CONFIG_QCOM_BAM_DMUX'
         assert old in s, 'bam-dmux DEPENDS block not found'
         p.write_text(s.replace(old,new,1))
+        PY
+        python3 - <<'PY'
+        from pathlib import Path
+        p=Path('package/kernel/linux/modules/netfilter.mk')
+        s=p.read_text()
+        old='  DEPENDS:=+!LINUX_6_12:kmod-iptables\n'
+        if old in s:
+            p.write_text(s.replace(old,'  DEPENDS:=\n',1))
+            print('patched nf-ipt DEPENDS: removed kmod-iptables conflict')
+        else:
+            print('nf-ipt DEPENDS pattern not found')
         PY
         grep -A2 'define KernelPackage/bam-dmux' package/kernel/linux/modules/netdevices.mk
         ./scripts/feeds update -a
@@ -102,3 +134,17 @@ jobs:
       with:
         name: ufi001c-lean-firmware
         path: out
+
+    - name: Save ccache
+      if: always()
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ github.workspace }}/.ccache
+        key: ccache-v1-${{ github.run_number }}
+
+    - name: Save downloads cache
+      if: always()
+      uses: actions/cache/save@v4
+      with:
+        path: /mnt/openwrt/dl
+        key: dl-v1-${{ github.run_number }}
