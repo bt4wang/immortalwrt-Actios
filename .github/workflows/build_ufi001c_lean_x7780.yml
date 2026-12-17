@@ -48,7 +48,7 @@ jobs:
         cp $GITHUB_WORKSPACE/config/ufi001c_lean.config .config
         git clone --depth 1 https://github.com/akbar-npj/msm8916-openwrt.git $RUNNER_TEMP/akbar
         mkdir -p package/kernel/mac80211/patches/ath
-        for p in 450 451 453 458 459 464 473 474 475 476; do
+        for p in 451 453 458 459 464 473 474 475 476; do
           f=$(ls $RUNNER_TEMP/akbar/openwrt-overlay/package/kernel/mac80211/patches/ath/${p}-*.patch 2>/dev/null | head -1)
           [ -n "$f" ] && cp -v "$f" package/kernel/mac80211/patches/ath/ || echo "missing patch $p"
         done
