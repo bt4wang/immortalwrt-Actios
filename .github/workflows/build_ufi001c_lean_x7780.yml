@@ -1,0 +1,93 @@
+name: Build_ufi001c_lean_x7780
+
+on:
+  workflow_dispatch:
+
+env:
+  TZ: Asia/Shanghai
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Free disk space
+      uses: jlumbroso/free-disk-space@main
+      with:
+        tool-cache: false
+        android: false
+        dotnet: false
+        haskell: false
+        large-packages: false
+        docker-images: false
+        swap-storage: true
+
+    - name: Install build deps
+      run: |
+        sudo -E apt-get -y update
+        sudo -E apt-get -y install $(curl -fsSL https://raw.githubusercontent.com/xuxin1955/depend_ubuntu2204_openwrt/refs/heads/main/depend_ubuntu2204_openwrt)
+        wget -q https://github.com/xuxin1955/depend_ubuntu2204_openwrt/releases/download/ubuntu_26.04_LTS_mkbootimg/mkbootimg_34.0.5-12build1_all.deb
+        sudo dpkg -i mkbootimg_34.0.5-12build1_all.deb || sudo apt-get install -f -y
+        sudo timedatectl set-timezone "$TZ"
+        sudo chmod 777 /mnt
+        df -hT
+
+    - name: Clone lkiuyu/immortalwrt
+      run: |
+        git clone --depth 1 -b master https://github.com/lkiuyu/immortalwrt /mnt/openwrt
+        ln -sf /mnt/openwrt $GITHUB_WORKSPACE/openwrt
+
+    - name: Prepare files, config, and wcn36xx patches
+      run: |
+        cd /mnt/openwrt
+        [ -d $GITHUB_WORKSPACE/files ] && cp -r $GITHUB_WORKSPACE/files ./files
+        cp $GITHUB_WORKSPACE/config/ufi001c_lean.config .config
+        git clone --depth 1 https://github.com/akbar-npj/msm8916-openwrt.git $RUNNER_TEMP/akbar
+        mkdir -p package/kernel/mac80211/patches/ath
+        for p in 450 451 453 458 459 464 473 474 475 476; do
+          f=$(ls $RUNNER_TEMP/akbar/openwrt-overlay/package/kernel/mac80211/patches/ath/${p}-*.patch 2>/dev/null | head -1)
+          [ -n "$f" ] && cp -v "$f" package/kernel/mac80211/patches/ath/ || echo "missing patch $p"
+        done
+        ls -l package/kernel/mac80211/patches/ath | tail -20
+        ./scripts/feeds update -a
+        ./scripts/feeds install -a -f
+
+    - name: Config defconfig
+      run: |
+        cd /mnt/openwrt
+        make defconfig
+        grep -E '^CONFIG_PACKAGE_(kmod-wcn36xx|kmod-cfg80211|kmod-mac80211|wpad-basic-openssl|modemmanager|luci-proto-modemmanager|qmi-utils|qcom-msm8916-openstick-ufi001c-wcnss-firmware|qcom-msm8916-modem-openstick-ufi001c-firmware|qcom-msm8916-wcnss-openstick-ufi001c-nv|hostapd-common)=' .config
+
+    - name: Download packages
+      run: |
+        cd /mnt/openwrt
+        make download -j4 V=s
+
+    - name: Compile mac80211 first
+      run: |
+        cd /mnt/openwrt
+        make -j$(nproc) package/kernel/mac80211/compile V=s
+
+    - name: Compile firmware
+      run: |
+        cd /mnt/openwrt
+        make -j$(nproc) || make -j1 V=s
+
+    - name: Collect output
+      run: |
+        mkdir -p $GITHUB_WORKSPACE/out
+        find /mnt/openwrt/bin/targets -maxdepth 3 -type f -printf '%p %s\n' | head -80
+        cp /mnt/openwrt/bin/targets/msm89xx/msm8916/*.img $GITHUB_WORKSPACE/out/ 2>/dev/null || true
+        cp /mnt/openwrt/bin/targets/msm89xx/msm8916/*.gz $GITHUB_WORKSPACE/out/ 2>/dev/null || true
+        cp /mnt/openwrt/.config $GITHUB_WORKSPACE/out/build.config
+        ls -l $GITHUB_WORKSPACE/out
+
+    - name: Upload firmware artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: ufi001c-lean-firmware
+        path: out
