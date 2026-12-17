@@ -58,6 +58,16 @@ jobs:
           cp -v "$RUNNER_TEMP/akbar/msm89xx/patches/${p}.patch" target/linux/msm89xx/patches-6.18/
         done
         ls target/linux/msm89xx/patches-6.18 | wc -l
+        python3 - <<'PY'
+from pathlib import Path
+p=Path('package/kernel/linux/modules/netdevices.mk')
+s=p.read_text()
+old='  DEPENDS:=@TARGET_msm89xx +kmod-wwan\n  KCONFIG:=CONFIG_QCOM_BAM_DMUX'
+new='  DEPENDS:=@TARGET_msm89xx +kmod-wwan +kmod-qcom-rproc\n  KCONFIG:=CONFIG_QCOM_BAM_DMUX'
+assert old in s, 'bam-dmux DEPENDS block not found'
+p.write_text(s.replace(old,new,1))
+PY
+        grep -A2 'define KernelPackage/bam-dmux' package/kernel/linux/modules/netdevices.mk
         ./scripts/feeds update -a
         ./scripts/feeds install -a -f
 
