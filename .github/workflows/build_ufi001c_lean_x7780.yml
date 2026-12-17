@@ -67,11 +67,6 @@ jobs:
         cd /mnt/openwrt
         make download -j4 V=s
 
-    - name: Compile mac80211 first
-      run: |
-        cd /mnt/openwrt
-        make -j$(nproc) package/kernel/mac80211/compile V=s
-
     - name: Compile firmware
       run: |
         cd /mnt/openwrt
