@@ -53,6 +53,11 @@ jobs:
           [ -n "$f" ] && cp -v "$f" package/kernel/mac80211/patches/ath/ || echo "missing patch $p"
         done
         ls -l package/kernel/mac80211/patches/ath | tail -20
+        mkdir -p target/linux/msm89xx/patches-6.18
+        for p in 808-bam-dmux-stats 809-bam-dmux-tx-pm-ordering 810-bam-dmux-tx-sweep-race 811-bam-dmux-deferred-tx-telemetry 812-bam-dmux-preserve-deferred-tx 814-bam-dmux-ssr-powerup-retry 815-qcom-sysmon-ignore-wcnss-modem-ssr 819-rpmsg-char-guard-null-eptdev 820-bam-dmux-ssr-teardown-nonblocking-cancel 821-bam-dmux-ssr-teardown-flush-before-powerdown 822-rpmsg-smd-drain-pollers-before-free 823-rpmsg-wwan-ctrl-no-smd-poll-registration 825-bam-dmux-pc-state-reconcile 826-remoteproc-q6v5-mss-msm-subsys-restart 827-remoteproc-q6v5-mss-gfmux-clk-src-switch-ovr 828-bam-dmux-ack-stale-deassert 831-bam-dmux-defer-dma-release-to-powered-modem 832-bam-dmux-tx-stats-uaf 833-bam-dmux-down-ack-serialisation 848-bam-dmux-a2-pin 850-bam-dmux-reattach-on-already-open 874-bam-dmux-pc-irq-recheck-state-under-lock 887-rpmsg-qcom_smd-size-bounce-buffer-to-fifo; do
+          cp -v "$RUNNER_TEMP/akbar/msm89xx/patches/${p}.patch" target/linux/msm89xx/patches-6.18/
+        done
+        ls target/linux/msm89xx/patches-6.18 | wc -l
         ./scripts/feeds update -a
         ./scripts/feeds install -a -f
 
