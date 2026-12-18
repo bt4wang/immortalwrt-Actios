@@ -1,0 +1,18 @@
+--- a/drivers/net/wireless/ath/wcn36xx/txrx.c
++++ b/drivers/net/wireless/ath/wcn36xx/txrx.c
+@@ -593,6 +593,15 @@
+ 		bd->dpu_ne = 1;
+ 	}
+ 
++	/*
++	 * The frame was already encrypted by mac80211 with a software key
++	 * (e.g. the AP group key handled above); tell the DPU not to
++	 * encrypt it a second time.
++	 */
++	if (!info->control.hw_key &&
++	    ieee80211_has_protected(hdr->frame_control))
++		bd->dpu_ne = 1;
++
+ 	if (ieee80211_is_any_nullfunc(hdr->frame_control)) {
+ 		/* Don't use a regular queue for null packet (no ampdu) */
+ 		bd->queue_id = WCN36XX_TX_U_WQ_ID;

@@ -1,0 +1,10 @@
+--- a/target/linux/msm89xx/dts/msm8916-thwc-ufi001c.dts
++++ b/target/linux/msm89xx/dts/msm8916-thwc-ufi001c.dts
+@@ -86,3 +86,7 @@
+ 		};
+ 	};
+ };*/
++
++&bam_dmux {
++	qcom,a2-pin;
++};

@@ -1,0 +1,11 @@
+--- a/package/network/config/wifi-scripts/files-ucode/usr/share/ucode/wifi/ap.uc
++++ b/package/network/config/wifi-scripts/files-ucode/usr/share/ucode/wifi/ap.uc
+@@ -50,6 +50,8 @@
+ 	config.ssid2 = config.ssid;
+ 	config.wmm_enabled = 1;
+ 	append_string_vars(config, [ 'ssid2' ]);
++
++	set_default(config, 'disassoc_low_ack', 0);
+ 
+ 	append_vars(config, [
+ 		'ctrl_interface', 'ap_isolate', 'max_num_sta', 'ap_max_inactivity', 'airtime_bss_weight',

@@ -1,0 +1,20 @@
+--- a/package/network/config/wifi-scripts/files/lib/netifd/hostapd.sh
++++ b/package/network/config/wifi-scripts/files/lib/netifd/hostapd.sh
+@@ -583,7 +583,7 @@
+ 	set_default maxassoc 0
+ 	set_default max_inactivity 0
+ 	set_default short_preamble 1
+-	set_default disassoc_low_ack 1
++	set_default disassoc_low_ack 0
+ 	set_default skip_inactivity_poll 0
+ 	set_default hidden 0
+ 	set_default uapsd 1
+@@ -1236,7 +1236,7 @@
+ 	local log_level log_80211 log_8021x log_radius log_wpa log_driver log_iapp log_mlme
+ 	json_get_vars log_level log_80211 log_8021x log_radius log_wpa log_driver log_iapp log_mlme
+ 
+-	set_default log_level 2
++	set_default log_level 1
+ 	set_default log_80211  1
+ 	set_default log_8021x  1
+ 	set_default log_radius 1
