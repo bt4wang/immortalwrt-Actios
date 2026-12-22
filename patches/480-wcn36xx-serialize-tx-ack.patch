@@ -77,10 +77,18 @@ index dd8c684..710bb80 100644
  void wcn36xx_dxe_tx_ack_ind(struct wcn36xx *wcn, u32 status);
  #endif	/* _DXE_H_ */
 diff --git a/drivers/net/wireless/ath/wcn36xx/txrx.c b/drivers/net/wireless/ath/wcn36xx/txrx.c
-index af81af1..c189beb 100644
+index af81af1..eed9ba4 100644
 --- a/drivers/net/wireless/ath/wcn36xx/txrx.c
 +++ b/drivers/net/wireless/ath/wcn36xx/txrx.c
-@@ -677,6 +677,55 @@ static void wcn36xx_set_tx_mgmt(struct wcn36xx_tx_bd *bd,
+@@ -17,6 +17,7 @@
+ #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+ 
+ #include <linux/random.h>
++#include <linux/slab.h>
+ #include "txrx.h"
+ 
+ static inline int get_rssi0(struct wcn36xx_rx_bd *bd)
+@@ -677,6 +678,54 @@ static void wcn36xx_set_tx_mgmt(struct wcn36xx_tx_bd *bd,
  			   skb->len, WCN36XX_TID);
  }
  
@@ -94,7 +102,6 @@ index af81af1..c189beb 100644
 +		if (list_empty(&wcn->tx_ack_pending)) {
 +			wcn->tx_ack_busy = false;
 +			spin_unlock_irqrestore(&wcn->dxe_lock, flags);
-+			ieee80211_wake_queues(wcn->hw);
 +			return;
 +		}
 +		entry = list_first_entry(&wcn->tx_ack_pending,
@@ -159,7 +166,7 @@ index af81af1..c189beb 100644
  		/* Request ack indication from the firmware */
  		bd.tx_comp = 1;
  	}
-@@ -726,10 +772,43 @@ int wcn36xx_start_tx(struct wcn36xx *wcn,
+@@ -726,10 +772,40 @@ int wcn36xx_start_tx(struct wcn36xx *wcn,
  	buff_to_be(&bd, sizeof(bd)/sizeof(u32));
  	bd.tx_bd_sign = 0xbdbdbdbd;
  
@@ -170,9 +177,7 @@ index af81af1..c189beb 100644
 +	if (unlikely(ack_ind)) {
 +		/*
 +		 * The firmware only supports one outstanding TX ack
-+		 * indication.  Management frames are not serialized by
-+		 * ieee80211_stop_queues(), so serialize every frame that
-+		 * requests one here.
++		 * indication, so serialize every frame that requests one.
 +		 */
 +		entry = kmalloc(sizeof(*entry), GFP_ATOMIC);
 +		spin_lock_irqsave(&wcn->dxe_lock, flags);
@@ -192,7 +197,6 @@ index af81af1..c189beb 100644
 +		wcn->tx_ack_busy = true;
 +		spin_unlock_irqrestore(&wcn->dxe_lock, flags);
 +		kfree(entry);
-+		ieee80211_stop_queues(wcn->hw);
 +	}
 +
 +	ret = wcn36xx_dxe_tx_frame(wcn, &bd, skb, is_low, wake_chip);
@@ -207,20 +211,25 @@ index af81af1..c189beb 100644
  
  	return ret;
 diff --git a/drivers/net/wireless/ath/wcn36xx/txrx.h b/drivers/net/wireless/ath/wcn36xx/txrx.h
-index fb0d6ca..fc6f59f 100644
+index fb0d6ca..5a31e0f 100644
 --- a/drivers/net/wireless/ath/wcn36xx/txrx.h
 +++ b/drivers/net/wireless/ath/wcn36xx/txrx.h
-@@ -155,6 +155,20 @@ struct wcn36xx_tx_bd {
- 	/*u32	tcp_udp_start_off:10;
- 	u32	header_cks:16;
+@@ -18,6 +18,7 @@
+ #define _TXRX_H_
+ 
+ #include <linux/etherdevice.h>
++#include <linux/list.h>
+ #include "wcn36xx.h"
+ 
+ /* TODO describe all properties */
+@@ -157,6 +158,19 @@ struct wcn36xx_tx_bd {
  	u32	reserved7:6;*/
  };
  
 +/*
 + * A frame that needs a firmware TX ack indication, waiting for the previous
 + * such frame to complete.  The firmware only supports one outstanding TX
-+ * completion indication at a time and management frames are not serialized
-+ * by ieee80211_stop_queues(), so the driver has to queue them itself.
++ * completion indication at a time, so the driver serializes these frames.
 + */
 +struct wcn36xx_tx_ack_entry {
 +	struct list_head list;
@@ -231,6 +240,8 @@ index fb0d6ca..fc6f59f 100644
 +};
 +
  struct wcn36xx_sta;
+ struct wcn36xx;
+ 
 @@ -164,6 +178,8 @@ int  wcn36xx_rx_skb(struct wcn36xx *wcn, struct sk_buff *skb);
  int wcn36xx_start_tx(struct wcn36xx *wcn,
  		     struct wcn36xx_sta *sta_priv,
@@ -241,7 +252,7 @@ index fb0d6ca..fc6f59f 100644
  
  #endif	/* _TXRX_H_ */
 diff --git a/drivers/net/wireless/ath/wcn36xx/wcn36xx.h b/drivers/net/wireless/ath/wcn36xx/wcn36xx.h
-index 42e9b5d..a7ab90d 100644
+index 42e9b5d..6fc4aaf 100644
 --- a/drivers/net/wireless/ath/wcn36xx/wcn36xx.h
 +++ b/drivers/net/wireless/ath/wcn36xx/wcn36xx.h
 @@ -284,6 +284,9 @@ struct wcn36xx {
