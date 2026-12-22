@@ -210,22 +210,11 @@ diff --git a/drivers/net/wireless/ath/wcn36xx/txrx.h b/drivers/net/wireless/ath/
 index fb0d6ca..fc6f59f 100644
 --- a/drivers/net/wireless/ath/wcn36xx/txrx.h
 +++ b/drivers/net/wireless/ath/wcn36xx/txrx.h
-@@ -164,6 +164,8 @@ int  wcn36xx_rx_skb(struct wcn36xx *wcn, struct sk_buff *skb);
- int wcn36xx_start_tx(struct wcn36xx *wcn,
- 		     struct wcn36xx_sta *sta_priv,
- 		     struct sk_buff *skb);
-+void wcn36xx_tx_ack_complete(struct wcn36xx *wcn);
-+void wcn36xx_tx_ack_flush(struct wcn36xx *wcn);
- void wcn36xx_process_tx_rate(struct ani_global_class_a_stats_info *stats, struct rate_info *info);
- 
- #endif	/* _TXRX_H_ */
-diff --git a/drivers/net/wireless/ath/wcn36xx/wcn36xx.h b/drivers/net/wireless/ath/wcn36xx/wcn36xx.h
-index 42e9b5d..a7ab90d 100644
---- a/drivers/net/wireless/ath/wcn36xx/wcn36xx.h
-+++ b/drivers/net/wireless/ath/wcn36xx/wcn36xx.h
-@@ -203,6 +203,20 @@ struct wcn36xx_sta {
- 
- struct wcn36xx_dxe_ch;
+@@ -155,6 +155,20 @@ struct wcn36xx_tx_bd {
+ 	/*u32	tcp_udp_start_off:10;
+ 	u32	header_cks:16;
+ 	u32	reserved7:6;*/
+ };
  
 +/*
 + * A frame that needs a firmware TX ack indication, waiting for the previous
@@ -241,10 +230,21 @@ index 42e9b5d..a7ab90d 100644
 +	bool wake_chip;
 +};
 +
- struct wcn36xx_chan_survey {
- 	s8	rssi;
- 	u8	snr;
-@@ -284,6 +298,9 @@ struct wcn36xx {
+ struct wcn36xx_sta;
+@@ -164,6 +178,8 @@ int  wcn36xx_rx_skb(struct wcn36xx *wcn, struct sk_buff *skb);
+ int wcn36xx_start_tx(struct wcn36xx *wcn,
+ 		     struct wcn36xx_sta *sta_priv,
+ 		     struct sk_buff *skb);
++void wcn36xx_tx_ack_complete(struct wcn36xx *wcn);
++void wcn36xx_tx_ack_flush(struct wcn36xx *wcn);
+ void wcn36xx_process_tx_rate(struct ani_global_class_a_stats_info *stats, struct rate_info *info);
+ 
+ #endif	/* _TXRX_H_ */
+diff --git a/drivers/net/wireless/ath/wcn36xx/wcn36xx.h b/drivers/net/wireless/ath/wcn36xx/wcn36xx.h
+index 42e9b5d..a7ab90d 100644
+--- a/drivers/net/wireless/ath/wcn36xx/wcn36xx.h
++++ b/drivers/net/wireless/ath/wcn36xx/wcn36xx.h
+@@ -284,6 +284,9 @@ struct wcn36xx {
  
  	struct sk_buff		*tx_ack_skb;
  	struct timer_list	tx_ack_timer;
