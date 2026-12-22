@@ -109,6 +109,8 @@ jobs:
         ls -l package/kernel/mac80211/patches/ath | tail -20
         cp -v "$GITHUB_WORKSPACE/patches/453-wcn36xx-thermal-mitigation.patch" package/kernel/mac80211/patches/ath/453-wcn36xx-thermal-mitigation.patch
         cp -v "$GITHUB_WORKSPACE/patches/471-wcn36xx-apply-software-encryption-flag-to-dpu.patch" package/kernel/mac80211/patches/ath/
+        rm -f package/kernel/mac80211/patches/ath/998-wcn36xx-disable-ps-when-ap-active.patch
+        cp -v "$GITHUB_WORKSPACE/patches/478-wcn36xx-disable-wcn3620-powersave-combined.patch" package/kernel/mac80211/patches/ath/478-wcn36xx-disable-wcn3620-powersave.patch
         git apply "$GITHUB_WORKSPACE/patches/ufi001c-a2-pin.patch"
         git apply "$GITHUB_WORKSPACE/patches/ufi001c-board-default-network.patch"
         git apply "$GITHUB_WORKSPACE/patches/ufi001c-hostapd-defaults.patch"
