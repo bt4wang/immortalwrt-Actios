@@ -1,0 +1,119 @@
+diff --git a/drivers/net/wireless/ath/wcn36xx/smd.c b/drivers/net/wireless/ath/wcn36xx/smd.c
+index 3a73d39..5c5f9d6 100644
+--- a/drivers/net/wireless/ath/wcn36xx/smd.c
++++ b/drivers/net/wireless/ath/wcn36xx/smd.c
+@@ -37,15 +37,16 @@ struct wcn36xx_cfg_val {
+ 
+ /*
+  * Firmware rate-adaptation start rate, sent as
+- * ENABLE_DYNAMIC_RA_START_RATE when the MAC starts.  135 (MCS 7) is the
+- * WCN3620 default after the PMF throughput A/B; the generic table's 133
+- * (MCS 5) held the AP at MCS 1 when PMF blocked ADDBA.  The 3680 table has
+- * its own tuned value and is never overridden.  -1 keeps the table value.
++ * ENABLE_DYNAMIC_RA_START_RATE when the MAC starts.  The WCN3620 table
++ * disables dynamic RA start rate (0), matching the downstream prima
++ * driver; the generic table keeps 133 (MCS 5).  The 3680 table has its own
++ * tuned value and is never overridden.  -1 keeps the table value; the
++ * module parameter allows A/B overrides (e.g. 135).
+  */
+-static int ra_start_rate = 135;
++static int ra_start_rate = -1;
+ module_param(ra_start_rate, int, 0644);
+ MODULE_PARM_DESC(ra_start_rate,
+-		 "WCN3620 RA start rate (-1 keeps the table value, default 135)");
++		 "RA start rate override (-1 keeps the table value, default -1)");
+ 
+ /*
+  * TX power control (cfg 64) and closed-loop power control (cfg 75), both 1 in
+@@ -122,6 +123,61 @@ static struct wcn36xx_cfg_val wcn36xx_cfg_vals[] = {
+ 	WCN36XX_CFG_VAL(LINK_FAIL_TX_CNT, 1000),
+ };
+ 
++/*
++ * WCN3620 uses the downstream prima defaults: no dynamic RA start rate
++ * (ENABLE_DYNAMIC_RA_START_RATE = 0) and PTA-only Bluetooth coexistence
++ * (BTC_EXECUTION_MODE = 2).  Without these the WCN3620 loses received
++ * unicast frames on some firmware/platform combinations.
++ */
++static struct wcn36xx_cfg_val wcn3620_cfg_vals[] = {
++	WCN36XX_CFG_VAL(CURRENT_TX_ANTENNA, 1),
++	WCN36XX_CFG_VAL(CURRENT_RX_ANTENNA, 1),
++	WCN36XX_CFG_VAL(LOW_GAIN_OVERRIDE, 0),
++	WCN36XX_CFG_VAL(POWER_STATE_PER_CHAIN, 785),
++	WCN36XX_CFG_VAL(CAL_PERIOD, 5),
++	WCN36XX_CFG_VAL(CAL_CONTROL, 1),
++	WCN36XX_CFG_VAL(PROXIMITY, 0),
++	WCN36XX_CFG_VAL(NETWORK_DENSITY, 3),
++	WCN36XX_CFG_VAL(MAX_MEDIUM_TIME, 6000),
++	WCN36XX_CFG_VAL(MAX_MPDUS_IN_AMPDU, 64),
++	WCN36XX_CFG_VAL(RTS_THRESHOLD, 2347),
++	WCN36XX_CFG_VAL(SHORT_RETRY_LIMIT, 15),
++	WCN36XX_CFG_VAL(LONG_RETRY_LIMIT, 15),
++	WCN36XX_CFG_VAL(FRAGMENTATION_THRESHOLD, 8000),
++	WCN36XX_CFG_VAL(DYNAMIC_THRESHOLD_ZERO, 5),
++	WCN36XX_CFG_VAL(DYNAMIC_THRESHOLD_ONE, 10),
++	WCN36XX_CFG_VAL(DYNAMIC_THRESHOLD_TWO, 15),
++	WCN36XX_CFG_VAL(FIXED_RATE, 0),
++	WCN36XX_CFG_VAL(RETRYRATE_POLICY, 4),
++	WCN36XX_CFG_VAL(RETRYRATE_SECONDARY, 0),
++	WCN36XX_CFG_VAL(RETRYRATE_TERTIARY, 0),
++	WCN36XX_CFG_VAL(FORCE_POLICY_PROTECTION, 5),
++	WCN36XX_CFG_VAL(FIXED_RATE_MULTICAST_24GHZ, 1),
++	WCN36XX_CFG_VAL(FIXED_RATE_MULTICAST_5GHZ, 5),
++	WCN36XX_CFG_VAL(DEFAULT_RATE_INDEX_5GHZ, 5),
++	WCN36XX_CFG_VAL(MAX_BA_SESSIONS, 40),
++	WCN36XX_CFG_VAL(PS_DATA_INACTIVITY_TIMEOUT, 200),
++	WCN36XX_CFG_VAL(PS_ENABLE_BCN_FILTER, 1),
++	WCN36XX_CFG_VAL(PS_ENABLE_RSSI_MONITOR, 1),
++	WCN36XX_CFG_VAL(NUM_BEACON_PER_RSSI_AVERAGE, 20),
++	WCN36XX_CFG_VAL(STATS_PERIOD, 10),
++	WCN36XX_CFG_VAL(CFP_MAX_DURATION, 30000),
++	WCN36XX_CFG_VAL(FRAME_TRANS_ENABLED, 0),
++	WCN36XX_CFG_VAL(BA_THRESHOLD_HIGH, 128),
++	WCN36XX_CFG_VAL(MAX_BA_BUFFERS, 2560),
++	WCN36XX_CFG_VAL(DYNAMIC_PS_POLL_VALUE, 0),
++	WCN36XX_CFG_VAL(TX_PWR_CTRL_ENABLE, 1),
++	WCN36XX_CFG_VAL(ENABLE_CLOSE_LOOP, 1),
++	WCN36XX_CFG_VAL(ENABLE_LPWR_IMG_TRANSITION, 0),
++	WCN36XX_CFG_VAL(BTC_STATIC_LEN_LE_BT, 120000),
++	WCN36XX_CFG_VAL(BTC_STATIC_LEN_LE_WLAN, 30000),
++	WCN36XX_CFG_VAL(MAX_ASSOC_LIMIT, 10),
++	WCN36XX_CFG_VAL(ENABLE_MCC_ADAPTIVE_SCHEDULER, 0),
++	WCN36XX_CFG_VAL(ENABLE_DYNAMIC_RA_START_RATE, 0),
++	WCN36XX_CFG_VAL(LINK_FAIL_TX_CNT, 1000),
++	WCN36XX_CFG_VAL(BTC_EXECUTION_MODE, 2), /* PTA only */
++};
++
+ static struct wcn36xx_cfg_val wcn3680_cfg_vals[] = {
+ 	WCN36XX_CFG_VAL(CURRENT_TX_ANTENNA, 1),
+ 	WCN36XX_CFG_VAL(CURRENT_RX_ANTENNA, 1),
+@@ -656,6 +712,7 @@ int wcn36xx_smd_start(struct wcn36xx *wcn)
+ 	size_t len;
+ 	int cfg_elements;
+ 	static struct wcn36xx_cfg_val *cfg_vals;
++	const char *cfg_name = "generic";
+ 
+ 	mutex_lock(&wcn->hal_mutex);
+ 	INIT_HAL_MSG(msg_body, WCN36XX_HAL_START_REQ);
+@@ -671,15 +728,18 @@ int wcn36xx_smd_start(struct wcn36xx *wcn)
+ 	if (wcn->rf_id == RF_IRIS_WCN3680) {
+ 		cfg_vals = wcn3680_cfg_vals;
+ 		cfg_elements = ARRAY_SIZE(wcn3680_cfg_vals);
++		cfg_name = "wcn3680";
++	} else if (wcn->rf_id == RF_IRIS_WCN3620) {
++		cfg_vals = wcn3620_cfg_vals;
++		cfg_elements = ARRAY_SIZE(wcn3620_cfg_vals);
++		cfg_name = "wcn3620";
+ 	} else {
+ 		cfg_vals = wcn36xx_cfg_vals;
+ 		cfg_elements = ARRAY_SIZE(wcn36xx_cfg_vals);
+ 	}
+ 
+ 	wcn36xx_info("rf_id 0x%x, %s cfg table (%d entries), ra_start_rate override %d\n",
+-		     wcn->rf_id,
+-		     wcn->rf_id == RF_IRIS_WCN3680 ? "wcn3680" : "generic",
+-		     cfg_elements, ra_start_rate);
++		     wcn->rf_id, cfg_name, cfg_elements, ra_start_rate);
+ 
+ 	if (tx_pwr_ctrl >= 0 || enable_close_loop >= 0)
+ 		wcn36xx_info("cfg override: tx_pwr_ctrl %d, enable_close_loop %d\n",
