@@ -1,13 +1,24 @@
 #!/bin/sh
-# 4G auto-dial fallback (qmi-modem-410-init repower disabled via init override)
+
 (
-  sleep 40
-  for i in 1 2 3 4; do
-    if ifstatus modem 2>/dev/null | grep -q '"up": true'; then
-      exit 0
+  sleep 30
+  # Ensure 4G bearer device is up and has a default route
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    if [ -e /sys/class/net/wwan0 ]; then
+      ip link set wwan0 up 2>/dev/null
     fi
-    ifup modem
-    sleep 8
+    if ip -4 route | grep -q '^default'; then
+      break
+    fi
+    ifup modem 2>/dev/null
+    sleep 4
   done
+  if [ -e /sys/class/net/wwan0 ]; then
+    ip link set wwan0 up 2>/dev/null
+  fi
+  # EasyTier plugin reloads netifd/firewall at startup; restart once routes settle
+  sleep 8
+  /etc/init.d/easytier restart 2>/dev/null
 ) &
+
 exit 0
