@@ -1,0 +1,42 @@
+diff --git a/drivers/net/wireless/ath/wcn36xx/main.c b/drivers/net/wireless/ath/wcn36xx/main.c
+--- a/drivers/net/wireless/ath/wcn36xx/main.c
++++ b/drivers/net/wireless/ath/wcn36xx/main.c
+@@ -1472,7 +1472,6 @@
+ 
+ 	ieee80211_hw_set(wcn->hw, TIMING_BEACON_ONLY);
+ 	ieee80211_hw_set(wcn->hw, AMPDU_AGGREGATION);
+-	ieee80211_hw_set(wcn->hw, SUPPORTS_PS);
+ 	ieee80211_hw_set(wcn->hw, SIGNAL_DBM);
+ 	ieee80211_hw_set(wcn->hw, HAS_RATE_CONTROL);
+ 	ieee80211_hw_set(wcn->hw, SINGLE_SCAN_ON_ALL_BANDS);
+diff --git a/drivers/net/wireless/ath/wcn36xx/smd.c b/drivers/net/wireless/ath/wcn36xx/smd.c
+--- a/drivers/net/wireless/ath/wcn36xx/smd.c
++++ b/drivers/net/wireless/ath/wcn36xx/smd.c
+@@ -62,6 +62,17 @@
+ module_param(enable_close_loop, int, 0644);
+ MODULE_PARM_DESC(enable_close_loop,
+ 		 "Closed-loop power control, cfg 75 (-1 = table value)");
++
++/*
++ * Disable station powersave for WCN3620. The 3620 firmware can park the radio
++ * in a powersave state that is not reliably woken by host traffic, which
++ * stalls beacon transmission and receive. Keep the old behaviour available for
++ * A/B testing.
++ */
++bool wcn3620_disable_ps = true;
++module_param(wcn3620_disable_ps, bool, 0644);
++MODULE_PARM_DESC(wcn3620_disable_ps,
++		 "Disable WCN3620 station powersave capability (default: true)");
+ 
+ static struct wcn36xx_cfg_val wcn36xx_cfg_vals[] = {
+ 	WCN36XX_CFG_VAL(CURRENT_TX_ANTENNA, 1),
+@@ -2491,7 +2502,8 @@
+ 	mutex_lock(&wcn->hal_mutex);
+ 	INIT_HAL_MSG(msg_body, WCN36XX_HAL_FEATURE_CAPS_EXCHANGE_REQ);
+ 
+-	wcn36xx_firmware_set_feat_caps(msg_body.feat_caps, STA_POWERSAVE);
++	if (wcn->rf_id != RF_IRIS_WCN3620 || !wcn3620_disable_ps)
++		wcn36xx_firmware_set_feat_caps(msg_body.feat_caps, STA_POWERSAVE);
+ 	if (wcn->rf_id == RF_IRIS_WCN3680) {
+ 		wcn36xx_firmware_set_feat_caps(msg_body.feat_caps, DOT11AC);
+ 		wcn36xx_firmware_set_feat_caps(msg_body.feat_caps, WLAN_CH144);
