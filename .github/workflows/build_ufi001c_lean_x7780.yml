@@ -113,7 +113,17 @@ jobs:
         uci -q delete network.wan6
         uci -q del_list firewall.@zone[1].network='wan'
         uci -q del_list firewall.@zone[1].network='wan6'
+        # Disable IPv6 on LAN and WAN (IPv4-only hotspot/modem)
+        uci -q set network.lan.delegate='0'
+        uci -q delete network.lan.ip6assign
+        uci -q set dhcp.lan.ra='disabled'
+        uci -q set dhcp.lan.dhcpv6='disabled'
+        uci -q set dhcp.lan.ndp='disabled'
+        if uci -q get network.modem >/dev/null 2>&1; then
+          uci -q set network.modem.iptype='ipv4'
+        fi
         uci -q commit network
+        uci -q commit dhcp
         uci -q commit firewall
         exit 0
         EOF
