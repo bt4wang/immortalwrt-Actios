@@ -1,0 +1,4 @@
+#!/bin/sh
+/etc/init.d/healthlog enable
+/etc/init.d/healthlog start
+exit 0
