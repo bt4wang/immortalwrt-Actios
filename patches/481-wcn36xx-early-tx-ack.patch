@@ -134,7 +134,7 @@ index e05823d..c5e520c 100644
 +						spin_unlock(&wcn->dxe_lock);
 +					} else {
 +						wcn->tx_ack_skb = ctl->skb; /* Tracking ref */
-+						mod_timer(&wcn->tx_ack_timer, jiffies + HZ / 10);
++						mod_timer(&wcn->tx_ack_timer, jiffies + HZ / 2);
 +						spin_unlock(&wcn->dxe_lock);
 +					}
  				}
