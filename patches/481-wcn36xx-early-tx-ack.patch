@@ -1,5 +1,4 @@
 diff --git a/drivers/net/wireless/ath/wcn36xx/dxe.c b/drivers/net/wireless/ath/wcn36xx/dxe.c
-index e05823d..c5e520c 100644
 --- a/drivers/net/wireless/ath/wcn36xx/dxe.c
 +++ b/drivers/net/wireless/ath/wcn36xx/dxe.c
 @@ -23,6 +23,7 @@
@@ -10,7 +9,7 @@ index e05823d..c5e520c 100644
  #include <linux/soc/qcom/smem_state.h>
  #include "wcn36xx.h"
  #include "txrx.h"
-@@ -349,9 +350,43 @@ void wcn36xx_dxe_tx_ack_ind(struct wcn36xx *wcn, u32 status)
+@@ -349,9 +350,43 @@
  
  	spin_lock_irqsave(&wcn->dxe_lock, flags);
  	skb = wcn->tx_ack_skb;
@@ -57,7 +56,7 @@ index e05823d..c5e520c 100644
  
  	if (!skb) {
  		wcn36xx_warn("Spurious TX complete indication\n");
-@@ -377,24 +412,36 @@ static void wcn36xx_dxe_tx_timer(struct timer_list *t)
+@@ -377,24 +412,47 @@
  	struct ieee80211_tx_info *info;
  	unsigned long flags;
  	struct sk_buff *skb;
@@ -65,6 +64,10 @@ index e05823d..c5e520c 100644
 -	/* TX Timeout */
 -	wcn36xx_dbg(WCN36XX_DBG_DXE, "TX timeout\n");
 +	bool complete = false;
++	unsigned int timeout_count = 0;
++	unsigned int len = 0;
++	unsigned int delay_ms = 0;
++	u8 fc0 = 0;
  
  	spin_lock_irqsave(&wcn->dxe_lock, flags);
  	skb = wcn->tx_ack_skb;
@@ -72,6 +75,10 @@ index e05823d..c5e520c 100644
 +	if (skb) {
 +		/* TX Timeout */
 +		wcn36xx_dbg(WCN36XX_DBG_DXE, "TX timeout\n");
++		timeout_count = ++wcn->tx_ack_timeout_count;
++		len = skb->len;
++		fc0 = len ? skb->data[0] : 0;
++		delay_ms = jiffies_to_msecs(jiffies - wcn->tx_ack_start_jiffies);
 +		wcn->tx_ack_skb = NULL;
 +		wcn->tx_ack_status_valid = false;
 +		wcn->tx_ack_status = 0;
@@ -92,13 +99,17 @@ index e05823d..c5e520c 100644
 -	info = IEEE80211_SKB_CB(skb);
 -	info->flags &= ~IEEE80211_TX_STAT_ACK;
 -	info->flags &= ~IEEE80211_TX_STAT_NOACK_TRANSMITTED;
+-
+-	ieee80211_tx_status_irqsafe(wcn->hw, skb);
+-	wcn36xx_tx_ack_complete(wcn);
 +	if (skb) {
++		if (timeout_count)
++			pr_warn_ratelimited("wcn36xx: tx ack timeout fc0=0x%02x len=%u delay=%u ms count=%u\n",
++					    fc0, len, delay_ms, timeout_count);
 +		info = IEEE80211_SKB_CB(skb);
 +		info->flags &= ~IEEE80211_TX_STAT_ACK;
 +		info->flags &= ~IEEE80211_TX_STAT_NOACK_TRANSMITTED;
- 
--	ieee80211_tx_status_irqsafe(wcn->hw, skb);
--	wcn36xx_tx_ack_complete(wcn);
++
 +		ieee80211_tx_status_irqsafe(wcn->hw, skb);
 +	} else if (complete) {
 +		wcn36xx_tx_ack_complete(wcn);
@@ -106,7 +117,7 @@ index e05823d..c5e520c 100644
  }
  
  static void reap_tx_dxes(struct wcn36xx *wcn, struct wcn36xx_dxe_ch *ch)
-@@ -428,9 +475,30 @@ static void reap_tx_dxes(struct wcn36xx *wcn, struct wcn36xx_dxe_ch *ch)
+@@ -428,9 +486,30 @@
  					spin_lock(&wcn->dxe_lock);
  					if (WARN_ON(wcn->tx_ack_skb))
  						ieee80211_free_txskb(wcn->hw, wcn->tx_ack_skb);
@@ -140,7 +151,7 @@ index e05823d..c5e520c 100644
  				}
  				/* do not free, ownership transferred to mac80211 status cb */
  			} else {
-@@ -1024,6 +1092,11 @@ int wcn36xx_dxe_init(struct wcn36xx *wcn)
+@@ -1024,6 +1103,12 @@
  	timer_setup(&wcn->tx_ack_timer, wcn36xx_dxe_tx_timer, 0);
  	INIT_LIST_HEAD(&wcn->tx_ack_pending);
  	wcn->tx_ack_busy = false;
@@ -149,10 +160,11 @@ index e05823d..c5e520c 100644
 +	wcn->tx_ack_timeout = false;
 +	wcn->tx_ack_start_jiffies = 0;
 +	wcn->tx_ack_late_count = 0;
++	wcn->tx_ack_timeout_count = 0;
  
  	/* Enable channel interrupts */
  	wcn36xx_dxe_enable_ch_int(wcn, WCN36XX_INT_MASK_CHAN_TX_L);
-@@ -1058,6 +1131,10 @@ void wcn36xx_dxe_deinit(struct wcn36xx *wcn)
+@@ -1058,6 +1143,10 @@
  	free_irq(wcn->tx_irq, wcn);
  	free_irq(wcn->rx_irq, wcn);
  	timer_delete(&wcn->tx_ack_timer);
@@ -164,10 +176,9 @@ index e05823d..c5e520c 100644
  	if (wcn->tx_ack_skb) {
  		ieee80211_tx_status_irqsafe(wcn->hw, wcn->tx_ack_skb);
 diff --git a/drivers/net/wireless/ath/wcn36xx/txrx.c b/drivers/net/wireless/ath/wcn36xx/txrx.c
-index eed9ba4..94fc1db 100644
 --- a/drivers/net/wireless/ath/wcn36xx/txrx.c
 +++ b/drivers/net/wireless/ath/wcn36xx/txrx.c
-@@ -687,6 +687,9 @@ void wcn36xx_tx_ack_complete(struct wcn36xx *wcn)
+@@ -687,6 +687,9 @@
  		spin_lock_irqsave(&wcn->dxe_lock, flags);
  		if (list_empty(&wcn->tx_ack_pending)) {
  			wcn->tx_ack_busy = false;
@@ -177,7 +188,7 @@ index eed9ba4..94fc1db 100644
  			spin_unlock_irqrestore(&wcn->dxe_lock, flags);
  			return;
  		}
-@@ -694,6 +697,9 @@ void wcn36xx_tx_ack_complete(struct wcn36xx *wcn)
+@@ -694,6 +697,9 @@
  					 struct wcn36xx_tx_ack_entry, list);
  		list_del(&entry->list);
  		wcn->tx_ack_busy = true;
@@ -187,7 +198,7 @@ index eed9ba4..94fc1db 100644
  		spin_unlock_irqrestore(&wcn->dxe_lock, flags);
  
  		if (wcn36xx_dxe_tx_frame(wcn, &entry->bd, entry->skb,
-@@ -717,6 +723,9 @@ void wcn36xx_tx_ack_flush(struct wcn36xx *wcn)
+@@ -717,6 +723,9 @@
  	spin_lock_irqsave(&wcn->dxe_lock, flags);
  	list_splice_init(&wcn->tx_ack_pending, &local);
  	wcn->tx_ack_busy = false;
@@ -197,7 +208,7 @@ index eed9ba4..94fc1db 100644
  	spin_unlock_irqrestore(&wcn->dxe_lock, flags);
  
  	list_for_each_entry_safe(entry, tmp, &local, list) {
-@@ -796,6 +805,9 @@ int wcn36xx_start_tx(struct wcn36xx *wcn,
+@@ -796,6 +805,9 @@
  			return 0;
  		}
  		wcn->tx_ack_busy = true;
@@ -208,10 +219,9 @@ index eed9ba4..94fc1db 100644
  		kfree(entry);
  	}
 diff --git a/drivers/net/wireless/ath/wcn36xx/wcn36xx.h b/drivers/net/wireless/ath/wcn36xx/wcn36xx.h
-index 6fc4aaf..2bdbe6d 100644
 --- a/drivers/net/wireless/ath/wcn36xx/wcn36xx.h
 +++ b/drivers/net/wireless/ath/wcn36xx/wcn36xx.h
-@@ -286,6 +286,11 @@ struct wcn36xx {
+@@ -286,6 +286,12 @@
  	struct timer_list	tx_ack_timer;
  	/* Serializes frames that request a firmware TX ACK indication */
  	bool			tx_ack_busy;
@@ -220,6 +230,7 @@ index 6fc4aaf..2bdbe6d 100644
 +	bool			tx_ack_timeout;
 +	unsigned long		tx_ack_start_jiffies;
 +	u32			tx_ack_late_count;
++	u32			tx_ack_timeout_count;
  	struct list_head	tx_ack_pending;
  
  	/* For A-MSDU re-aggregation */
