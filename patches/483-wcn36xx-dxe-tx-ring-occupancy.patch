@@ -1,0 +1,30 @@
+--- a/drivers/net/wireless/ath/wcn36xx/dxe.c
++++ b/drivers/net/wireless/ath/wcn36xx/dxe.c
+@@ -846,10 +846,25 @@
+ 	 * has an empty slot again.
+ 	 */
+ 	if (NULL != ctl_skb->skb) {
+-		pr_warn_ratelimited("wcn36xx: %s tx ring full (len=%u fc0=0x%02x), stopping queues\n",
++		int used = 0, vld = 0;
++		struct wcn36xx_dxe_ctl *tmp_bd, *tmp_skb;
++
++		tmp_bd = ctl_bd;
++		tmp_skb = ctl_skb;
++		do {
++			if (tmp_skb->skb) {
++				used++;
++				if (READ_ONCE(tmp_skb->desc->ctrl) & WCN36xx_DXE_CTRL_VLD)
++					vld++;
++			}
++			tmp_bd = tmp_skb->next;
++			tmp_skb = tmp_bd->next;
++		} while (tmp_skb != ctl_skb);
++		pr_warn_ratelimited("wcn36xx: %s tx ring full (len=%u fc0=0x%02x) used=%d vld=%d, stopping queues\n",
+ 				    is_low ? "low" : "high",
+ 				    ctl_skb->skb->len,
+-				    ctl_skb->skb->len ? ctl_skb->skb->data[0] : 0);
++				    ctl_skb->skb->len ? ctl_skb->skb->data[0] : 0,
++				    used, vld);
+ 		ieee80211_stop_queues(wcn->hw);
+ 		wcn->queues_stopped = true;
+ 		spin_unlock_irqrestore(&ch->lock, flags);
