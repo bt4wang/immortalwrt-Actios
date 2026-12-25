@@ -1,6 +1,6 @@
 --- a/package/network/config/wifi-scripts/files/lib/netifd/hostapd.sh
 +++ b/package/network/config/wifi-scripts/files/lib/netifd/hostapd.sh
-@@ -583,7 +583,7 @@
+@@ -583,15 +583,15 @@
  	set_default maxassoc 0
  	set_default max_inactivity 0
  	set_default short_preamble 1
@@ -8,7 +8,17 @@
 +	set_default disassoc_low_ack 0
  	set_default skip_inactivity_poll 0
  	set_default hidden 0
- 	set_default uapsd 1
+-	set_default uapsd 1
++	set_default uapsd 0
+ 	set_default wpa_disable_eapol_key_retries 0
+ 	set_default tdls_prohibit 0
+ 	set_default eapol_version $((wpa & 1))
+ 	set_default acct_port 1813
+-	set_default bss_load_update_period 60
++	set_default bss_load_update_period 2
+ 	set_default chan_util_avg_period 600
+ 	set_default utf8_ssid 1
+ 	set_default multi_ap 0
 @@ -1236,7 +1236,7 @@
  	local log_level log_80211 log_8021x log_radius log_wpa log_driver log_iapp log_mlme
  	json_get_vars log_level log_80211 log_8021x log_radius log_wpa log_driver log_iapp log_mlme
