@@ -1,0 +1,71 @@
+--- a/drivers/net/wireless/ath/wcn36xx/dxe.c
++++ b/drivers/net/wireless/ath/wcn36xx/dxe.c
+@@ -518,6 +518,7 @@
+ 
+ 			if (wcn->queues_stopped) {
+ 				wcn->queues_stopped = false;
++				pr_info_ratelimited("wcn36xx: TX reclaim woke queues\n");
+ 				ieee80211_wake_queues(wcn->hw);
+ 			}
+ 
+@@ -845,6 +846,10 @@
+ 	 * has an empty slot again.
+ 	 */
+ 	if (NULL != ctl_skb->skb) {
++		pr_warn_ratelimited("wcn36xx: %s tx ring full (len=%u fc0=0x%02x), stopping queues\n",
++				    is_low ? "low" : "high",
++				    ctl_skb->skb->len,
++				    ctl_skb->skb->len ? ctl_skb->skb->data[0] : 0);
+ 		ieee80211_stop_queues(wcn->hw);
+ 		wcn->queues_stopped = true;
+ 		spin_unlock_irqrestore(&ch->lock, flags);
+@@ -957,6 +962,32 @@
+ 	return ret;
+ }
+ 
++static void wcn36xx_dxe_tx_ring_dump(struct wcn36xx_dxe_ch *ch,
++				     int *used, int *vld)
++{
++	struct wcn36xx_dxe_ctl *ctl_bd_start, *ctl_skb_start;
++	struct wcn36xx_dxe_ctl *ctl_bd, *ctl_skb;
++	unsigned long flags;
++
++	*used = 0;
++	*vld = 0;
++	spin_lock_irqsave(&ch->lock, flags);
++	ctl_bd_start = ch->head_blk_ctl;
++	ctl_bd = ctl_bd_start;
++	ctl_skb_start = ctl_bd_start->next;
++	ctl_skb = ctl_skb_start;
++	do {
++		if (ctl_skb->skb) {
++			(*used)++;
++			if (READ_ONCE(ctl_skb->desc->ctrl) & WCN36xx_DXE_CTRL_VLD)
++				(*vld)++;
++		}
++		ctl_bd = ctl_skb->next;
++		ctl_skb = ctl_bd->next;
++	} while (ctl_skb != ctl_skb_start);
++	spin_unlock_irqrestore(&ch->lock, flags);
++}
++
+ int wcn36xx_dxe_tx_flush(struct wcn36xx *wcn)
+ {
+ 	int i = 0;
+@@ -972,6 +1003,16 @@
+ 		 */
+ 		usleep_range(1000, 1100);
+ 	} while (++i < 100);
++
++	{
++		int l_used, l_vld, h_used, h_vld;
++
++		wcn36xx_dxe_tx_ring_dump(&wcn->dxe_tx_l_ch, &l_used, &l_vld);
++		wcn36xx_dxe_tx_ring_dump(&wcn->dxe_tx_h_ch, &h_used, &h_vld);
++		pr_warn_ratelimited("wcn36xx: tx flush timeout: low_used=%d low_vld=%d high_used=%d high_vld=%d queues_stopped=%d\n",
++				    l_used, l_vld, h_used, h_vld,
++				    READ_ONCE(wcn->queues_stopped));
++	}
+ 
+ 	return -EBUSY;
+ }
