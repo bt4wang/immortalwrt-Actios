@@ -156,6 +156,7 @@ jobs:
         cp -v "$GITHUB_WORKSPACE/patches/479-wcn36xx-wcn3620-cfg-vals.patch" package/kernel/mac80211/patches/ath/
         cp -v "$GITHUB_WORKSPACE/patches/480-wcn36xx-serialize-tx-ack.patch" package/kernel/mac80211/patches/ath/
         cp -v "$GITHUB_WORKSPACE/patches/481-wcn36xx-early-tx-ack.patch" package/kernel/mac80211/patches/ath/
+        cp -v "$GITHUB_WORKSPACE/patches/482-wcn36xx-dxe-tx-ring-diag.patch" package/kernel/mac80211/patches/ath/
         git apply "$GITHUB_WORKSPACE/patches/ufi001c-a2-pin.patch"
         git apply "$GITHUB_WORKSPACE/patches/ufi001c-board-default-network.patch"
         git apply "$GITHUB_WORKSPACE/patches/ufi001c-hostapd-defaults.patch"
