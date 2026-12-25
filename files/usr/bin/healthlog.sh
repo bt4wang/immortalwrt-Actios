@@ -28,12 +28,18 @@ sample() {
   done
   netdev=$(awk '/wwan0:|tun0:|br-lan:/{gsub(":","",$1); printf " %s_rx=%s %s_tx=%s", $1,$2,$1,$10}' /proc/net/dev 2>/dev/null)
   sta=$(iw dev phy0-ap0 station dump 2>/dev/null | awk '
-    /^Station / { if(mac!="") printf " %s(sig=%s,retry=%s,fail=%s,inact=%s)", mac,sig,retry,fail,inact; mac=$2; sig=retry=fail=inact=""; next }
+    function emit() {
+      if(mac!="")
+        printf " %s(sig=%s,retry=%s,fail=%s,inact=%s,txbps=%s,txmcs=%s,rxbps=%s,rxmcs=%s)", mac,sig,retry,fail,inact,txbps,txmcs,rxbps,rxmcs
+    }
+    /^Station / { emit(); mac=$2; sig=retry=fail=inact=txbps=txmcs=rxbps=rxmcs=""; next }
     /signal:/ && sig=="" { sig=$2 }
     /tx retries:/ { retry=$3 }
     /tx failed:/ { fail=$3 }
     /inactive time:/ { inact=$3 }
-    END { if(mac!="") printf " %s(sig=%s,retry=%s,fail=%s,inact=%s)", mac,sig,retry,fail,inact }
+    /tx bitrate:/ { txbps=$3; txmcs=($5=="MCS"?$6:"") }
+    /rx bitrate:/ { rxbps=$3; rxmcs=($5=="MCS"?$6:"") }
+    END { emit() }
   ')
   printf 'ts=%s time="%s" uptime=%s boot=%s temps="%s" regs="%s" netdev="%s" sta="%s"\n' \
     "$ts" "$human" "$uptime" "$boot" "${temps# }" "${regs# }" "${netdev# }" "${sta# }" >> "$LOG"
