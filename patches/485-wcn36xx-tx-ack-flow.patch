@@ -1,0 +1,235 @@
+diff --git a/drivers/net/wireless/ath/wcn36xx/dxe.c b/drivers/net/wireless/ath/wcn36xx/dxe.c
+index 86c3206..8d2b1db 100644
+--- a/drivers/net/wireless/ath/wcn36xx/dxe.c
++++ b/drivers/net/wireless/ath/wcn36xx/dxe.c
+@@ -523,11 +523,10 @@ static void reap_tx_dxes(struct wcn36xx *wcn, struct wcn36xx_dxe_ch *ch)
+ 				ieee80211_free_txskb(wcn->hw, ctl->skb);
+ 			}
+ 
+-			if (wcn->queues_stopped) {
+-				wcn->queues_stopped = false;
++			if ((READ_ONCE(wcn->tx_stop_reasons) &
++			     WCN36XX_TX_STOP_RING) &&
++			    wcn36xx_tx_wake_queues(wcn, WCN36XX_TX_STOP_RING))
+ 				pr_info_ratelimited("wcn36xx: TX reclaim woke queues\n");
+-				ieee80211_wake_queues(wcn->hw);
+-			}
+ 
+ 			ctl->skb = NULL;
+ 		}
+@@ -872,8 +871,7 @@ int wcn36xx_dxe_tx_frame(struct wcn36xx *wcn,
+ 				    ctl_skb->skb->len,
+ 				    ctl_skb->skb->len ? ctl_skb->skb->data[0] : 0,
+ 				    used, vld);
+-		ieee80211_stop_queues(wcn->hw);
+-		wcn->queues_stopped = true;
++		wcn36xx_tx_stop_queues(wcn, WCN36XX_TX_STOP_RING);
+ 		spin_unlock_irqrestore(&ch->lock, flags);
+ 		return -EBUSY;
+ 	}
+@@ -1034,9 +1032,9 @@ int wcn36xx_dxe_tx_flush(struct wcn36xx *wcn)
+ 
+ 		wcn36xx_dxe_tx_ring_dump(&wcn->dxe_tx_l_ch, &l_used, &l_vld);
+ 		wcn36xx_dxe_tx_ring_dump(&wcn->dxe_tx_h_ch, &h_used, &h_vld);
+-		pr_warn_ratelimited("wcn36xx: tx flush timeout: low_used=%d low_vld=%d high_used=%d high_vld=%d queues_stopped=%d\n",
++		pr_warn_ratelimited("wcn36xx: tx flush timeout: low_used=%d low_vld=%d high_used=%d high_vld=%d tx_stop_reasons=0x%x\n",
+ 				    l_used, l_vld, h_used, h_vld,
+-				    READ_ONCE(wcn->queues_stopped));
++				    READ_ONCE(wcn->tx_stop_reasons));
+ 	}
+ 
+ 	return -EBUSY;
+@@ -1175,6 +1173,8 @@ int wcn36xx_dxe_init(struct wcn36xx *wcn)
+ 	wcn->tx_ack_start_jiffies = 0;
+ 	wcn->tx_ack_late_count = 0;
+ 	wcn->tx_ack_timeout_count = 0;
++	wcn->tx_ack_qlen = 0;
++	wcn->tx_stop_reasons = 0;
+ 
+ 	/* Enable channel interrupts */
+ 	wcn36xx_dxe_enable_ch_int(wcn, WCN36XX_INT_MASK_CHAN_TX_L);
+diff --git a/drivers/net/wireless/ath/wcn36xx/txrx.c b/drivers/net/wireless/ath/wcn36xx/txrx.c
+index 94fc1db..b6c8d4f 100644
+--- a/drivers/net/wireless/ath/wcn36xx/txrx.c
++++ b/drivers/net/wireless/ath/wcn36xx/txrx.c
+@@ -18,8 +18,20 @@
+ 
+ #include <linux/random.h>
+ #include <linux/slab.h>
++#include <linux/module.h>
+ #include "txrx.h"
+ 
++#define WCN36XX_TX_ACK_FLOW_HIGH	16
++#define WCN36XX_TX_ACK_FLOW_LOW		4
++
++/* Serialize unicast data frames on the firmware TX ACK indication so that
++ * the low TX ring is not flooded while the firmware is not draining it.
++ * Off by default; enable through the module parameter.
++ */
++static bool tx_ack_flow;
++module_param(tx_ack_flow, bool, 0644);
++MODULE_PARM_DESC(tx_ack_flow, "Serialize unicast data frames on firmware TX ACK");
++
+ static inline int get_rssi0(struct wcn36xx_rx_bd *bd)
+ {
+ 	return 100 - ((bd->phy_stat0 >> 24) & 0xff);
+@@ -678,6 +690,48 @@ static void wcn36xx_set_tx_mgmt(struct wcn36xx_tx_bd *bd,
+ 			   skb->len, WCN36XX_TID);
+ }
+ 
++static void __wcn36xx_tx_stop_queues(struct wcn36xx *wcn, u32 reason)
++{
++	bool was_empty = !wcn->tx_stop_reasons;
++
++	wcn->tx_stop_reasons |= reason;
++	if (was_empty)
++		ieee80211_stop_queues(wcn->hw);
++}
++
++static bool __wcn36xx_tx_wake_queues(struct wcn36xx *wcn, u32 reason)
++{
++	if (!(wcn->tx_stop_reasons & reason))
++		return false;
++
++	wcn->tx_stop_reasons &= ~reason;
++	if (!wcn->tx_stop_reasons) {
++		ieee80211_wake_queues(wcn->hw);
++		return true;
++	}
++	return false;
++}
++
++void wcn36xx_tx_stop_queues(struct wcn36xx *wcn, u32 reason)
++{
++	unsigned long flags;
++
++	spin_lock_irqsave(&wcn->dxe_lock, flags);
++	__wcn36xx_tx_stop_queues(wcn, reason);
++	spin_unlock_irqrestore(&wcn->dxe_lock, flags);
++}
++
++bool wcn36xx_tx_wake_queues(struct wcn36xx *wcn, u32 reason)
++{
++	unsigned long flags;
++	bool woke;
++
++	spin_lock_irqsave(&wcn->dxe_lock, flags);
++	woke = __wcn36xx_tx_wake_queues(wcn, reason);
++	spin_unlock_irqrestore(&wcn->dxe_lock, flags);
++	return woke;
++}
++
+ void wcn36xx_tx_ack_complete(struct wcn36xx *wcn)
+ {
+ 	struct wcn36xx_tx_ack_entry *entry;
+@@ -690,16 +744,21 @@ void wcn36xx_tx_ack_complete(struct wcn36xx *wcn)
+ 			wcn->tx_ack_status_valid = false;
+ 			wcn->tx_ack_status = 0;
+ 			wcn->tx_ack_timeout = false;
++			wcn->tx_ack_qlen = 0;
++			__wcn36xx_tx_wake_queues(wcn, WCN36XX_TX_STOP_FLOW);
+ 			spin_unlock_irqrestore(&wcn->dxe_lock, flags);
+ 			return;
+ 		}
+ 		entry = list_first_entry(&wcn->tx_ack_pending,
+ 					 struct wcn36xx_tx_ack_entry, list);
+ 		list_del(&entry->list);
++		wcn->tx_ack_qlen--;
+ 		wcn->tx_ack_busy = true;
+ 		wcn->tx_ack_status_valid = false;
+ 		wcn->tx_ack_status = 0;
+ 		wcn->tx_ack_timeout = false;
++		if (wcn->tx_ack_qlen <= WCN36XX_TX_ACK_FLOW_LOW)
++			__wcn36xx_tx_wake_queues(wcn, WCN36XX_TX_STOP_FLOW);
+ 		spin_unlock_irqrestore(&wcn->dxe_lock, flags);
+ 
+ 		if (wcn36xx_dxe_tx_frame(wcn, &entry->bd, entry->skb,
+@@ -726,6 +785,8 @@ void wcn36xx_tx_ack_flush(struct wcn36xx *wcn)
+ 	wcn->tx_ack_status_valid = false;
+ 	wcn->tx_ack_status = 0;
+ 	wcn->tx_ack_timeout = false;
++	wcn->tx_ack_qlen = 0;
++	__wcn36xx_tx_wake_queues(wcn, WCN36XX_TX_STOP_FLOW);
+ 	spin_unlock_irqrestore(&wcn->dxe_lock, flags);
+ 
+ 	list_for_each_entry_safe(entry, tmp, &local, list) {
+@@ -765,6 +826,17 @@ int wcn36xx_start_tx(struct wcn36xx *wcn,
+ 
+ 	bd.dpu_rf = WCN36XX_BMU_WQ_TX;
+ 
++	/*
++	 * When enabled, request a firmware TX-complete indication for unicast
++	 * data as well.  The single outstanding TX ACK slot then limits the
++	 * data path to one frame in flight.
++	 */
++	if (tx_ack_flow && is_low && !bcast &&
++	    !(info->flags & IEEE80211_TX_CTL_NO_ACK)) {
++		info->flags |= IEEE80211_TX_CTL_REQ_TX_STATUS;
++		ack_ind = true;
++	}
++
+ 	if (unlikely(ack_ind)) {
+ 		wcn36xx_dbg(WCN36XX_DBG_DXE, "TX_ACK status requested\n");
+ 		/* Request ack indication from the firmware */
+@@ -801,6 +873,10 @@ int wcn36xx_start_tx(struct wcn36xx *wcn,
+ 			entry->is_low = is_low;
+ 			entry->wake_chip = wake_chip;
+ 			list_add_tail(&entry->list, &wcn->tx_ack_pending);
++			wcn->tx_ack_qlen++;
++			if (tx_ack_flow &&
++			    wcn->tx_ack_qlen >= WCN36XX_TX_ACK_FLOW_HIGH)
++				__wcn36xx_tx_stop_queues(wcn, WCN36XX_TX_STOP_FLOW);
+ 			spin_unlock_irqrestore(&wcn->dxe_lock, flags);
+ 			return 0;
+ 		}
+diff --git a/drivers/net/wireless/ath/wcn36xx/txrx.h b/drivers/net/wireless/ath/wcn36xx/txrx.h
+index 5a31e0f..a17e042 100644
+--- a/drivers/net/wireless/ath/wcn36xx/txrx.h
++++ b/drivers/net/wireless/ath/wcn36xx/txrx.h
+@@ -18,6 +18,7 @@
+ #define _TXRX_H_
+ 
+ #include <linux/etherdevice.h>
++#include <linux/bitops.h>
+ #include <linux/list.h>
+ #include "wcn36xx.h"
+ 
+@@ -28,6 +29,8 @@
+ /* broadcast wq ID */
+ #define WCN36XX_TX_B_WQ_ID		0xA
+ #define WCN36XX_TX_U_WQ_ID		0x9
++#define WCN36XX_TX_STOP_RING		BIT(0)
++#define WCN36XX_TX_STOP_FLOW		BIT(1)
+ /* bd_rate */
+ #define WCN36XX_BD_RATE_DATA 0
+ #define WCN36XX_BD_RATE_MGMT 2
+@@ -180,6 +183,8 @@ int wcn36xx_start_tx(struct wcn36xx *wcn,
+ 		     struct sk_buff *skb);
+ void wcn36xx_tx_ack_complete(struct wcn36xx *wcn);
+ void wcn36xx_tx_ack_flush(struct wcn36xx *wcn);
++void wcn36xx_tx_stop_queues(struct wcn36xx *wcn, u32 reason);
++bool wcn36xx_tx_wake_queues(struct wcn36xx *wcn, u32 reason);
+ void wcn36xx_process_tx_rate(struct ani_global_class_a_stats_info *stats, struct rate_info *info);
+ 
+ #endif	/* _TXRX_H_ */
+diff --git a/drivers/net/wireless/ath/wcn36xx/wcn36xx.h b/drivers/net/wireless/ath/wcn36xx/wcn36xx.h
+index 720f2d9..c9f4ac5 100644
+--- a/drivers/net/wireless/ath/wcn36xx/wcn36xx.h
++++ b/drivers/net/wireless/ath/wcn36xx/wcn36xx.h
+@@ -276,7 +276,7 @@ struct wcn36xx {
+ 
+ 	/* For synchronization of DXE resources from BH, IRQ and WQ contexts */
+ 	spinlock_t	dxe_lock;
+-	bool                    queues_stopped;
++	u32			tx_stop_reasons;
+ 
+ 	/* Memory pools */
+ 	struct wcn36xx_dxe_mem_pool mgmt_mem_pool;
+@@ -293,6 +293,7 @@ struct wcn36xx {
+ 	u32			tx_ack_late_count;
+ 	u32			tx_ack_timeout_count;
+ 	struct list_head	tx_ack_pending;
++	u32			tx_ack_qlen;
+ 
+ 	/* For A-MSDU re-aggregation */
+ 	struct sk_buff_head amsdu;
